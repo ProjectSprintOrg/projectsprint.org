@@ -61,7 +61,11 @@
 - 現行の全ページ（`archive/` 以外）に frontmatter の `description`（30 字以上）を書く。無いページは本文から自動生成されるが、主要ページは必ず手で書く。
 - 全ページに canonical / og:* / twitter:card / JSON-LD を `config.ts` の `transformHead` で出す。og:image は絶対 URL。日英で対応するページには hreflang（x-default は日本語）。
 - `llms.txt` の目次は「日本語（正本）→ 英語 → 過去版の入口」の順（`config.ts` の `LLMS_SIDEBAR`）。**新しいページを足したら `LLMS_SIDEBAR` とサイドバーの両方に加える**（載せ忘れると `### Other` 節が出てチェックが落ちる）。過去版の個別ページは目次と `llms-full.txt` に入れない。
-- サイトマップは実ページのみ。優先度は入口 1.0・現行 0.7・過去版 0.3。404 と転送ページは noindex。
+- ページの本文は VitePress がビルド時に HTML に書き出している（静的サイト生成）。JavaScript を読まないクローラーにも本文・見出し・リンクが見える。本文を JavaScript だけで描くコンポーネント（`onMounted` で中身を差し込む、`<ClientOnly>` で包むなど）を作らない。
+- `<title>` は「ページ名 | セクション名 | Project Sprint」（`config.ts` の `sectionOf`）。同じ名前のページが版や言語をまたいであるので、タイトルと説明文はサイト内で重ならないようにする（チェックで落ちる）。
+- JSON-LD は記事ページに TechArticle と BreadcrumbList（検索結果のパンくず）、トップに Organization と WebSite。
+- サイトマップは実ページのみ。優先度は入口 1.0・現行 0.7・過去版 0.3。lastmod はページの「内容の最終更新」と同じ日付。404 は noindex。
+- 旧 URL の転送ページは、待ち時間 0 の meta refresh と、転送先の絶対 URL の canonical で作る。noindex は付けない（GitHub Pages では 301 が使えないので、これで被リンクの評価を新しいページに引き継ぐ）。
 
 ### 翻訳
 

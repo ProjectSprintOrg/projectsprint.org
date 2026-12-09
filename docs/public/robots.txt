@@ -1,3 +1,6 @@
+# 検索エンジンと AI のクローラーを含め、すべてのクローラーを歓迎します。
+# All crawlers, including search engines and AI crawlers, are welcome.
+# AI 向けの目次 / Index for LLMs: https://www.projectsprint.org/llms.txt
 User-agent: *
 Allow: /
 
