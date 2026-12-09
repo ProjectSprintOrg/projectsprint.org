@@ -80,7 +80,10 @@ export function mapOldPath(old: string): string {
   return inVersion(root, rest, major)
 }
 
-export function writeRedirects(outDir: string, base: string) {
+// 旧 URL の転送ページ。GitHub Pages ではサーバー側の 301 転送が使えないため、
+// 待ち時間 0 の meta refresh（Google は恒久的な転送として扱う）と JavaScript の両方で転送し、
+// canonical に転送先の絶対 URL を書く。noindex は付けない（転送として評価を引き継がせるため）
+export function writeRedirects(outDir: string, base: string, site: string) {
   const list = fs.readFileSync(path.join(__dirname, 'old-urls.txt'), 'utf8')
     .split('\n').map(l => l.trim()).filter(Boolean)
   const prefix = base.replace(/\/$/, '')
@@ -90,9 +93,8 @@ export function writeRedirects(outDir: string, base: string) {
     const html = `<!DOCTYPE html>
 <html lang="ja"><head><meta charset="utf-8">
 <meta http-equiv="refresh" content="0; url=${target}">
-<link rel="canonical" href="${target}">
-<meta name="robots" content="noindex">
-<title>Project Sprint</title></head>
+<link rel="canonical" href="${site}${mapOldPath(old)}">
+<title>移動しました | Project Sprint</title></head>
 <body><p>このページは移動しました。<a href="${target}">${target}</a></p>
 <script>location.replace(${JSON.stringify(target)})</script></body></html>
 `

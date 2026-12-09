@@ -133,9 +133,14 @@ if (!fs.existsSync(path.join(DIST, 'index.html'))) {
     if (canonical !== SITE + url) fail('seo', `${url}: canonical が ${canonical} になっています（期待: ${SITE + url}）`)
     const desc = attr(html, /<meta name="description" content="([^"]*)"/)
     if (!desc || desc.length < 20) fail('seo', `${url}: meta description がありません`)
+    // 説明文が途中で切れていないこと（" を含むと VitePress の出力で属性が切れる）
+    const ogDesc = attr(html, /<meta property="og:description" content="([^"]*)"/)
+    if (desc && ogDesc && desc !== ogDesc.replace(/&quot;/g, '"').replace(/&amp;/g, '&')) fail('seo', `${url}: meta description が途中で切れています（説明文に " を使わないでください）`)
     if (!/<meta property="og:image" content="https:\/\/www\.projectsprint\.org\//.test(html)) fail('seo', `${url}: og:image が絶対 URL ではありません`)
     if (!/<meta property="og:url" content="/.test(html)) fail('seo', `${url}: og:url がありません`)
     if (!/<script type="application\/ld\+json">/.test(html)) fail('seo', `${url}: JSON-LD がありません`)
+    // トップページ以外は、検索結果のパンくずのための BreadcrumbList を出す
+    if (url !== '/' && !html.includes('"@type":"BreadcrumbList"')) fail('seo', `${url}: JSON-LD に BreadcrumbList がありません`)
     // hreflang は相互に張られていること
     const alts = [...html.matchAll(/<link rel="alternate" hreflang="(ja|en)" href="([^"]+)"/g)]
     for (const [, lang, href] of alts) {
@@ -152,10 +157,39 @@ if (!fs.existsSync(path.join(DIST, 'index.html'))) {
     }
   }
 
-  // 転送ページの行き先は実ページであること（転送の連鎖や行き先の消滅を防ぐ）
+  // タイトルと説明文はページごとに違うこと（同名のページは「ページ名 | セクション | Project Sprint」で区別する）
+  const seen = { title: new Map(), description: new Map() }
+  for (const { f, html } of pages) {
+    if (f === '404.html') continue
+    const vals = {
+      title: attr(html, /<title>([^<]*)<\/title>/),
+      description: attr(html, /<meta name="description" content="([^"]*)"/)
+    }
+    for (const k of ['title', 'description']) {
+      const v = vals[k]
+      if (!v) continue
+      if (seen[k].has(v)) fail('seo', `${urlOf(f)} と ${seen[k].get(v)} の ${k} が同じです（「${v.slice(0, 40)}」）`)
+      else seen[k].set(v, urlOf(f))
+    }
+  }
+
+  // OGP 画像の寸法の申告が、実際の画像と一致していること
+  {
+    const png = fs.readFileSync(path.join(DOCS, 'public/pjs_og.png'))
+    const w = png.readUInt32BE(16), h = png.readUInt32BE(20)
+    const home = pages.find((p) => p.f === 'index.html').html
+    if (attr(home, /og:image:width" content="(\d+)"/) !== String(w) || attr(home, /og:image:height" content="(\d+)"/) !== String(h)) {
+      fail('seo', `og:image:width / height が実際の画像（${w}×${h}）と違います（docs/.vitepress/config.ts の head）`)
+    }
+  }
+
+  // 転送ページ：行き先は実ページ、canonical は行き先の絶対 URL、noindex は付けない
+  // （旧 URL への被リンクの評価を新しいページに引き継がせるため。GitHub Pages では 301 が使えない）
   for (const { f, html } of stubs) {
     const target = attr(html, /content="0; url=([^"]+)"/)
     if (!target || !pageUrls.has(target)) fail('redirect', `転送ページ ${f} の行き先 ${target} が実ページではありません`)
+    if (attr(html, /<link rel="canonical" href="([^"]+)"/) !== SITE + target) fail('redirect', `転送ページ ${f} の canonical が行き先の絶対 URL になっていません`)
+    if (/name="robots" content="noindex"/.test(html)) fail('redirect', `転送ページ ${f} に noindex が付いています`)
   }
 
   // サイトマップ：実ページを全部含み、転送ページを含まない
@@ -164,6 +198,12 @@ if (!fs.existsSync(path.join(DIST, 'index.html'))) {
   for (const url of pageUrls) if (url !== '/404' && !locs.has(url)) fail('sitemap', `${url} が sitemap.xml にありません`)
   for (const { f } of stubs) if (locs.has(urlOf(f))) fail('sitemap', `転送ページ ${urlOf(f)} が sitemap.xml に入っています`)
   if (!/<priority>/.test(sitemap)) fail('sitemap', 'sitemap.xml に priority がありません')
+  // サイトマップの lastmod は、ページの「内容の最終更新」（JSON-LD の dateModified）と同じ日付であること
+  for (const [, loc, lastmod] of sitemap.matchAll(/<url><loc>([^<]+)<\/loc>(?:<lastmod>([^<]+)<\/lastmod>)?/g)) {
+    const page = pages.find((p) => urlOf(p.f) === loc.replace(SITE, ''))
+    const modified = page && attr(page.html, /"dateModified":"([^"]+)"/)
+    if (modified && lastmod?.slice(0, 10) !== modified) fail('sitemap', `${loc.replace(SITE, '')}: sitemap の lastmod（${lastmod?.slice(0, 10)}）がページの更新日（${modified}）と違います`)
+  }
 
   // llms.txt：日本語（正本）→ 英語 → 過去版の入口の順。載せ忘れ（### Other）が無いこと
   const llms = read(path.join(DIST, 'llms.txt'))

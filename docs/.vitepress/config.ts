@@ -105,6 +105,33 @@ function autoDescription(rel: string): string | undefined {
   return undefined
 }
 
+// ページが属するセクション。<title> の「ページ名 | セクション | Project Sprint」と、
+// 検索結果のパンくず（JSON-LD の BreadcrumbList）、過去版の説明文に使う。
+// 同じ名前のページ（Introduction、Essentials など）が版や言語をまたいで複数あるので、
+// セクション名を入れてタイトルが重ならないようにする
+type Section = { name: string; link: string; index: boolean }
+function sectionOf(rel: string): Section | undefined {
+  const v = rel.match(/^(en\/)?archive\/(v[\d.]+)\/(.*)$/)
+  if (v) {
+    const name = v[1] ? `CODE En ${v[2]} (archived)` : `CODE ${v[2]}（アーカイブ）`
+    return { name, link: `/${v[1] ?? ''}archive/${v[2]}/`, index: v[3] === 'index.md' }
+  }
+  const fixed: [RegExp, string, string][] = [
+    [/^en\/code\//, 'CODE v5.0 (English)', '/en/code/'],
+    [/^code\//, 'CODE v5.0', '/code/'],
+    [/^practical-guide\//, 'Practical Guide', '/practical-guide/'],
+    [/^community\//, 'Community', '/community/'],
+    [/^workshop\//, 'Workshop', '/workshop/']
+  ]
+  for (const [re, name, link] of fixed) {
+    if (re.test(rel)) return { name, link, index: rel.replace(re, '') === 'index.md' }
+  }
+  return undefined
+}
+
+// サイトマップの lastmod を、ページに表示する「内容の最終更新」と同じ日付にするための表
+const CONTENT_DATES = new Map<string, string>()
+
 // クリーン URL でのページのパス（code/step0.md → /code/step0、code/index.md → /code/）
 const pagePath = (rel: string) => '/' + rel.replace(/(^|\/)index\.md$/, '$1').replace(/\.md$/, '')
 
@@ -188,6 +215,19 @@ const LLMS_SIDEBAR = [
   }
 ]
 
+// 検索結果に「Project Sprint › CODE v5.0 › Step0」のような階層を出すための JSON-LD
+function breadcrumb(rel: string, title: string, en: boolean) {
+  const home = { name: 'Project Sprint', url: site + (en ? '/en/' : '/') }
+  const section = sectionOf(rel)
+  const trail = [home]
+  if (section) trail.push({ name: section.name, url: site + section.link })
+  if (!section?.index) trail.push({ name: title, url: site + pagePath(rel) })
+  return {
+    '@type': 'BreadcrumbList',
+    itemListElement: trail.map((t, i) => ({ '@type': 'ListItem', position: i + 1, name: t.name, item: t.url }))
+  }
+}
+
 export default defineConfig({
   base,
   lang: 'ja',
@@ -204,12 +244,28 @@ export default defineConfig({
     fm.prev = false
     fm.next = false
     fm.altLang = altLangOf(rel)
+    const section = sectionOf(rel)
     if (!fm.description && fm.layout !== 'home') {
-      const d = autoDescription(rel)
+      let d = autoDescription(rel)
+      // 過去版は「この記事の内容は…にあたります」のような定型文で始まるページが多く、
+      // 本文の最初の段落だけでは説明文が重なる。版とページ名を前に付けて区別する
+      if (d && section && /archive\//.test(rel)) {
+        d = rel.startsWith('en/') ? `${section.name}: “${pageData.title}”. ${d}` : `${section.name}「${pageData.title}」。${d}`
+      }
       if (d) {
         fm.description = d
         pageData.description = d
       }
+    }
+    // VitePress 標準の <meta name="description"> は " をエスケープせずに出力するため、
+    // 説明文に " があると属性がそこで切れてしまう。“ ” に置き換えておく
+    if (typeof pageData.description === 'string' && pageData.description.includes('"')) {
+      let open = true
+      pageData.description = fm.description = pageData.description.replace(/"/g, () => ((open = !open) ? '”' : '“'))
+    }
+    // <title> にセクション名を入れる（セクションの入口のページと、title を自分で決めているページは除く）
+    if (section && !section.index && fm.titleTemplate === undefined) {
+      pageData.titleTemplate = `:title | ${section.name} | Project Sprint`
     }
     // Practical Guide は CODE v4 準拠なので、準拠バージョン（v4.3）のリリース日を表示する
     const archive = rel.match(/^(?:en\/)?archive\/(v[\d.]+)\//) ?? (rel.startsWith('practical-guide/') ? [rel, 'v4.3'] : null)
@@ -237,6 +293,9 @@ export default defineConfig({
         outdated: !!(sourceAt && transAt && sourceAt > transAt)
       }
     }
+    if (lastUpdated && fm.lastUpdated !== false) {
+      CONTENT_DATES.set(pagePath(rel), new Date(lastUpdated).toISOString())
+    }
     return lastUpdated ? { lastUpdated } : {}
   },
   head: [
@@ -248,8 +307,8 @@ export default defineConfig({
     ['meta', { name: 'theme-color', content: '#0f6e78' }],
     ['meta', { property: 'og:site_name', content: 'Project Sprint' }],
     ['meta', { property: 'og:image', content: OG_IMAGE }],
-    ['meta', { property: 'og:image:width', content: '1200' }],
-    ['meta', { property: 'og:image:height', content: '630' }],
+    ['meta', { property: 'og:image:width', content: '1280' }],
+    ['meta', { property: 'og:image:height', content: '640' }],
     ['meta', { name: 'twitter:card', content: 'summary_large_image' }],
     ['meta', { name: 'twitter:image', content: OG_IMAGE }],
     ['link', { rel: 'license', href: 'https://creativecommons.org/licenses/by-sa/4.0/' }]
@@ -310,6 +369,8 @@ export default defineConfig({
         }
       : {
           '@context': 'https://schema.org',
+          '@graph': [
+            {
           '@type': 'TechArticle',
           headline: pageData.title,
           description,
@@ -320,8 +381,11 @@ export default defineConfig({
           publisher: org,
           license: 'https://creativecommons.org/licenses/by-sa/4.0/',
           isAccessibleForFree: true,
-          ...(pageData.lastUpdated ? { dateModified: new Date(pageData.lastUpdated).toISOString().slice(0, 10) } : {}),
+          ...(pageData.lastUpdated && pageData.frontmatter.lastUpdated !== false ? { dateModified: new Date(pageData.lastUpdated).toISOString().slice(0, 10) } : {}),
           ...(archive ? { creativeWorkStatus: 'Archived' } : {})
+            },
+            breadcrumb(rel, pageData.title, en)
+          ]
         }
     head.push(['script', { type: 'application/ld+json' }, JSON.stringify(jsonLd)])
     return head
@@ -389,13 +453,14 @@ export default defineConfig({
           // 過去バージョンは検索結果での優先度を下げ、入口と現行文書を優先する
           const archive = /^\/(en\/)?archive\/v/.test(p)
           const top = p === '/' || p === '/en/' || /^\/(code|practical-guide|workshop|community)\/$/.test(p)
-          return { ...i, priority: archive ? 0.3 : top ? 1.0 : 0.7 }
+          // lastmod はページに表示する「内容の最終更新」と同じ日付にする（VitePress 標準はファイルの最終コミット日）
+          return { ...i, lastmod: CONTENT_DATES.get(p) ?? i.lastmod, priority: archive ? 0.3 : top ? 1.0 : 0.7 }
         })
     }
   },
   buildEnd(siteConfig) {
     // 旧 GitBook の URL から新 URL へ転送するページを生成する
-    const n = writeRedirects(siteConfig.outDir, siteConfig.site.base)
+    const n = writeRedirects(siteConfig.outDir, siteConfig.site.base, site)
     console.log(`redirects: ${n} files written`)
   },
 
